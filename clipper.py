@@ -1,0 +1,380 @@
+"""Clip Vyrex: turn a long video into scored, captioned vertical Shorts.
+
+  python clipper.py clips  <youtube link or file> [-n 20] [--layout blur|split] [--cam x,y,w,h]
+  python clipper.py rank   "Funniest Moments" a.mp4=Label b.mp4=Label ... [--no-voice]
+"""
+import argparse, asyncio, html, json, os, re, subprocess, sys, wave
+from pathlib import Path
+
+import numpy as np
+import imageio_ffmpeg
+
+ROOT = Path(__file__).parent
+OUT = ROOT / "out"
+FF = imageio_ffmpeg.get_ffmpeg_exe()
+W, H = 1080, 1920
+VOICE = "en-US-ChristopherNeural"
+HOOK_WORDS = set("what why how no bro wait oh stop never insane crazy actually wtf nah dude "
+                 "omg look watch secret worst best first".split())
+
+
+def ff(*args, cwd=None):
+    p = subprocess.run([FF, "-y", "-hide_banner", "-loglevel", "error", *map(str, args)],
+                       cwd=cwd, capture_output=True, text=True, errors="replace")
+    if p.returncode:
+        raise RuntimeError("ffmpeg failed: " + p.stderr[-1500:])
+
+
+def duration(path):
+    p = subprocess.run([FF, "-hide_banner", "-i", str(path)], capture_output=True, text=True, errors="replace")
+    m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", p.stderr)
+    if not m:
+        raise RuntimeError(f"cannot read {path}")
+    return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
+
+
+def fetch(src, work):
+    """Return (video path, info). Accepts a local file or a URL."""
+    if Path(src).is_file():
+        return Path(src).resolve(), {"title": Path(src).stem, "channel": "", "url": ""}
+    import yt_dlp
+    opts = {"format": "bv*[height<=1080]+ba/b[height<=1080]", "merge_output_format": "mp4",
+            "outtmpl": str(work / "source.%(ext)s"), "ffmpeg_location": FF,
+            "noplaylist": True, "quiet": True, "noprogress": True}
+    with yt_dlp.YoutubeDL(opts) as y:
+        info = y.extract_info(src, download=True)
+    path = next(p for p in work.glob("source.*") if p.suffix in (".mp4", ".mkv", ".webm"))
+    return path.resolve(), {"title": info.get("title", ""), "channel": info.get("channel", ""),
+                            "url": info.get("webpage_url", src), "license": info.get("license")}
+
+
+def transcribe(video, work, model_name):
+    """Runs in its own process: loading the speech model twice in one program can freeze it."""
+    cache = work / "words.json"
+    if not cache.exists():
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), "_transcribe",
+                            str(video), str(cache), model_name], capture_output=True, text=True, errors="replace")
+        if p.returncode or not cache.exists():
+            raise RuntimeError("Transcribing failed: " + p.stderr[-300:])
+    return json.loads(cache.read_text(encoding="utf-8"))
+
+
+def _transcribe_now(video, cache, model_name):
+    from faster_whisper import WhisperModel
+
+    def run(device, compute):
+        model = WhisperModel(model_name, device=device, compute_type=compute)
+        segments, _ = model.transcribe(video, word_timestamps=True, vad_filter=True)
+        return [{"s": w.start, "e": w.end, "w": w.word.strip()} for s in segments for w in s.words]
+
+    try:
+        words = run("cuda", "int8_float32")
+    except Exception:  # missing CUDA libraries is common on Windows
+        words = run("cpu", "int8")
+    Path(cache).write_text(json.dumps(words), encoding="utf-8")
+
+
+def loudness(video, work):
+    """RMS loudness per half second, as z-scores."""
+    wav = work / "audio.wav"
+    ff("-i", video, "-vn", "-ac", 1, "-ar", 16000, wav)
+    with wave.open(str(wav)) as f:
+        a = np.frombuffer(f.readframes(f.getnframes()), np.int16).astype(np.float32)
+    wav.unlink()
+    n = 8000
+    rms = np.sqrt((a[: len(a) // n * n].reshape(-1, n) ** 2).mean(axis=1) + 1)
+    return (rms - rms.mean()) / (rms.std() + 1e-6)
+
+
+def sentences(words):
+    out, cur = [], []
+    for i, w in enumerate(words):
+        cur.append(w)
+        gap = words[i + 1]["s"] - w["e"] if i + 1 < len(words) else 9
+        if w["w"].endswith((".", "?", "!")) or gap > 0.8:
+            out.append(cur)
+            cur = []
+    return out
+
+
+def rate(words, loud, start, end):
+    """Heuristic 0-100 rating. It ranks moments inside one video; it does not predict views."""
+    inside = [w for w in words if start <= w["s"] < end]
+    length = end - start
+    seg = loud[int(start * 2): int(end * 2) + 1]
+    if not inside or not len(seg):
+        return 0, {}, start
+    opening = [w for w in inside if w["s"] < start + 3]
+    hook = min(1.0, 0.25 * sum(w["w"].lower().strip(".,!?") in HOOK_WORDS for w in opening)
+               + 0.3 * any(w["w"].endswith(("?", "!")) for w in opening) + 0.06 * len(opening))
+    energy = float(np.clip((np.sort(seg)[-4:].mean()) / 2.5, 0, 1))
+    pace = float(np.clip((len(inside) / length - 1.0) / 2.5, 0, 1))
+    fit = 1.0 if 18 <= length <= 35 else max(0.0, 1 - abs(length - 26) / 30)
+    ending = 1.0 if inside[-1]["w"].endswith((".", "?", "!")) else 0.3
+    parts = {"hook": hook, "energy": energy, "pace": pace, "length": fit, "ending": ending}
+    score = 30 * hook + 30 * energy + 15 * pace + 15 * fit + 10 * ending
+    peak = start + int(np.argmax(seg)) * 0.5
+    return round(score), {k: round(v * 100) for k, v in parts.items()}, peak
+
+
+def pick(words, loud, n, lo=14, hi=45):
+    sents = sentences(words)
+    cands = []
+    for i, first in enumerate(sents):
+        start = max(0.0, first[0]["s"] - 0.15)
+        for last in sents[i:]:
+            end = last[-1]["e"] + 0.35
+            if end - start > hi:
+                break
+            if end - start >= lo:
+                score, parts, peak = rate(words, loud, start, end)
+                cands.append({"start": start, "end": end, "score": score, "parts": parts, "peak": peak})
+    chosen = []
+    for c in sorted(cands, key=lambda c: -c["score"]):
+        if all(c["end"] <= o["start"] or c["start"] >= o["end"] for o in chosen):
+            chosen.append(c)
+        if len(chosen) == n:
+            break
+    return chosen
+
+
+def stamp(t):
+    t = max(0, t)
+    return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
+
+
+def clean(text):
+    return re.sub(r"[{}\\\n]", "", text)
+
+
+ASS_HEAD = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Cap,Impact,104,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,1,0,1,8,3,2,60,60,520,1
+Style: Title,Arial Black,66,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,2,8,60,60,150,1
+Style: List,Arial Black,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,7,50,50,0,1
+Style: Credit,Arial,34,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,0,2,40,40,300,1
+
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+"""
+
+
+def event(start, end, style, text, layer=0):
+    return f"Dialogue: {layer},{stamp(start)},{stamp(end)},{style},,0,0,0,,{text}\n"
+
+
+def caption_events(words, start, end):
+    """Two or three words at a time, the spoken word highlighted yellow."""
+    inside = [w for w in words if start <= w["s"] < end]
+    groups, cur = [], []
+    for w in inside:
+        if cur and (len(cur) == 3 or w["s"] - cur[-1]["e"] > 0.6 or cur[-1]["w"].endswith((".", "?", "!"))
+                    or sum(len(x["w"]) for x in cur) + len(w["w"]) > 15):
+            groups.append(cur)
+            cur = []
+        cur.append(w)
+    if cur:
+        groups.append(cur)
+    out = ""
+    for gi, g in enumerate(groups):
+        stop = groups[gi + 1][0]["s"] if gi + 1 < len(groups) else g[-1]["e"] + 0.3
+        stop = min(stop, g[-1]["e"] + 0.5, end)
+        for i, w in enumerate(g):
+            a = w["s"] - start
+            b = (g[i + 1]["s"] if i + 1 < len(g) else stop) - start
+            line = " ".join((r"{\c&H00F0FF&}" + clean(x["w"]).upper() + r"{\c&HFFFFFF&}") if j == i
+                            else clean(x["w"]).upper() for j, x in enumerate(g))
+            pop = r"{\fscx85\fscy85\t(0,90,\fscx100\fscy100)}" if i == 0 else ""
+            out += event(a, max(b, a + 0.05), "Cap", pop + line)
+    return out
+
+
+def layout_filter(layout, cam):
+    if layout == "split":
+        x, y, w, h = cam
+        return (f"[0:v]split[a][b];"
+                f"[a]crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},scale={W}:704:force_original_aspect_ratio=increase,crop={W}:704[top];"
+                f"[b]scale={W}:1216:force_original_aspect_ratio=increase,crop={W}:1216[bot];"
+                f"[top][bot]vstack[v0]")
+    return (f"[0:v]split[a][b];"
+            f"[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,"
+            f"scale={W}:{H},eq=brightness=-0.12[bg];"
+            f"[b]scale={W}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[v0]")
+
+
+def render(video, start, end, ass_text, out, layout="blur", cam=(0, 0, .3, .3), punch=None):
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ass = out.with_suffix(".ass")
+    ass.write_text(ASS_HEAD + ass_text, encoding="utf-8")
+    graph = layout_filter(layout, cam)
+    last = "v0"
+    if punch is not None:  # zoom punch-in on the loudest moment
+        z = f"if(between(t,{punch:.2f},{punch + 1.6:.2f}),1.14,1)"
+        graph += (f";[v0]scale=w='trunc({W}*{z}/2)*2':h='trunc({H}*{z}/2)*2':eval=frame,"
+                  f"crop={W}:{H}[v1]")
+        last = "v1"
+    graph += f";[{last}]fps=30,setsar=1,ass={ass.name},format=yuv420p[v]"
+    common = ["-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", Path(video).resolve(),
+              "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?",
+              "-af", "loudnorm=I=-14:TP=-1.5", "-ar", 48000, "-ac", 2, "-c:a", "aac", "-b:a", "160k"]
+    try:
+        ff(*common, "-c:v", "h264_nvenc", "-preset", "p5", "-cq", 23, "-b:v", 0, out.name, cwd=out.parent)
+    except RuntimeError:
+        ff(*common, "-c:v", "libx264", "-preset", "veryfast", "-crf", 22, out.name, cwd=out.parent)
+    ass.unlink()
+
+
+def title_for(words, start, end):
+    inside = [w for w in words if start <= w["s"] < end]
+    best = max(sentences(inside), key=lambda s: sum(x["w"].lower().strip(".,!?") in HOOK_WORDS for x in s)
+               + s[-1]["w"].endswith(("?", "!")) * 2 - abs(len(s) - 7) * 0.2)
+    return clean(" ".join(w["w"] for w in best[:8])).rstrip(".,")
+
+
+def describe(kind, title, info):
+    """Short description in the style current Shorts use: one line, credit, a few hashtags."""
+    channel = info.get("channel", "")
+    tag = "#" + re.sub(r"\W+", "", channel).lower() if channel else ""
+    line = f"Ranking the {title} 😂 Which one got you?" if kind == "ranking" else f"{title} 😭"
+    tags = "#ranking #funny #funnymoments #shorts" if kind == "ranking" else "#streamerclips #funnymoments #shorts"
+    credit = f"Credit: {channel} {info.get('url', '')}".strip() if channel else ""
+    return "\n\n".join(x for x in (line, credit, f"{tag} {tags}".strip()) if x)
+
+
+def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="small.en", job=None, log=print):
+    job = job or re.sub(r"\W+", "-", src)[-40:].strip("-")
+    work = OUT / job
+    work.mkdir(parents=True, exist_ok=True)
+    log("Getting the video")
+    video, info = fetch(src, work)
+    log("Transcribing")
+    words = transcribe(video, work, model)
+    log("Finding the best moments")
+    chosen = pick(words, loudness(video, work), n)
+    if not chosen:
+        raise RuntimeError("No speech-based moments found. This tool needs talking in the video.")
+    clips = []
+    for i, c in enumerate(chosen, 1):
+        log(f"Rendering clip {i}/{len(chosen)}")
+        title = title_for(words, c["start"], c["end"])
+        length = c["end"] - c["start"]
+        ass = event(0, length, "Title", title.upper()) + caption_events(words, c["start"], c["end"])
+        if info["channel"]:
+            ass += event(0, length, "Credit", "from: " + clean(info["channel"]))
+        name = f"clip{i:02d}_score{c['score']}.mp4"
+        render(video, c["start"], c["end"], ass, work / name, layout, cam, punch=c["peak"] - c["start"])
+        clips.append({"file": name, "title": title, "description": describe("clip", title, info),
+                      "score": c["score"], "parts": c["parts"],
+                      "start": round(c["start"], 1), "seconds": round(length, 1)})
+    (work / "report.json").write_text(json.dumps({"source": info, "clips": clips}, indent=2), encoding="utf-8")
+    write_report(work, info, clips)
+    log(f"Done: {len(clips)} clips in {work}")
+    return work
+
+
+def write_report(work, info, clips):
+    cards = "".join(
+        f"<figure><video src='{c['file']}' controls preload='metadata'></video><figcaption>"
+        f"<b>{c['score']}/100</b> {html.escape(c['title'])}<br><small>"
+        + " · ".join(f"{k} {v}" for k, v in c["parts"].items()) + "</small></figcaption></figure>"
+        for c in clips)
+    (work / "report.html").write_text(
+        "<meta charset=utf-8><title>Clips</title><style>body{font:15px system-ui;background:#111;color:#eee;"
+        "display:flex;flex-wrap:wrap;gap:16px;padding:16px}figure{width:260px;margin:0}video{width:100%}</style>"
+        + cards, encoding="utf-8")
+
+
+def speak(text, out):
+    import edge_tts
+    asyncio.run(edge_tts.Communicate(text, VOICE, rate="+12%").save(str(out)))
+
+
+RANK_COLORS = ["&H00D7FF&", "&HE0E0E0&", "&H3C8CE0&", "&H66FF66&", "&HFFCC33&",
+               "&HFF66CC&", "&H6666FF&", "&HFFFF66&", "&H99FF99&", "&HCC99FF&"]
+
+
+def make_ranking(title, items, voice=True, out=None, max_each=11.0, info=None):
+    """items: [(path, label)] or [(path, label, start, end, words)] in play order.
+    Counts down, so the last item is number 1."""
+    out = Path(out or OUT / "rankings" / (re.sub(r"\W+", "-", title).strip("-") + ".mp4")).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    n = len(items)
+    words_in_title = clean(title).upper().split()
+    half = len(words_in_title) // 2
+    heading = ("RANKING " + " ".join(words_in_title[:half]) + r"\N{\c&H00F0FF&}"
+               + " ".join(words_in_title[half:]))
+    parts = []
+    for i, (path, label, *cut) in enumerate(items):
+        rank = n - i
+        start = cut[0] if cut else 0
+        length = min(cut[1] - start if cut else duration(path), max_each)
+        ass = event(0, length, "Title", heading)
+        for r in range(1, n + 1):
+            text = f"{r}."
+            if r >= rank:
+                text += " " + clean(items[n - r][1])
+            ass += event(0, length, "List",
+                         rf"{{\pos(50,{470 + (r - 1) * 96})\c{RANK_COLORS[(r - 1) % 10]}}}{text}")
+        if cut:
+            ass += caption_events(cut[2], start, start + length)
+        part = out.parent / f"_part{i}.mp4"
+        render(path, start, start + length, ass, part)
+        if voice:
+            line = out.parent / "_voice.mp3"
+            speak(f"Number {rank}. {label}", line)
+            mixed = out.parent / f"_mix{i}.mp4"
+            ff("-i", part, "-i", line, "-filter_complex",
+               "[0:a]volume=0.8[a];[1:a]volume=1.4[b];[a][b]amix=inputs=2:duration=first:normalize=0[m]",
+               "-map", "0:v", "-map", "[m]", "-c:v", "copy", "-c:a", "aac", "-ar", 48000, mixed)
+            line.unlink()
+            os.replace(mixed, part)
+        parts.append(part)
+    listing = out.parent / "_list.txt"
+    listing.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
+    ff("-f", "concat", "-safe", 0, "-i", listing.name, "-c", "copy", out, cwd=out.parent)
+    for p in [*parts, listing]:
+        p.unlink()
+    # list the ranking video in report.json so the app can upload it
+    report = out.parent / "report.json"
+    data = json.loads(report.read_text(encoding="utf-8")) if report.exists() else {"source": {}, "clips": []}
+    data["clips"] = [c for c in data["clips"] if c["file"] != out.name]
+    data["clips"].append({"file": out.name, "title": f"Ranking the {title} 😂",
+                          "description": describe("ranking", title, info or {})})
+    report.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return out
+
+
+def main():
+    sys.stdout.reconfigure(errors="replace")  # emoji titles on Windows consoles
+    if sys.argv[1:2] == ["_transcribe"]:
+        return _transcribe_now(*sys.argv[2:5])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("clips")
+    c.add_argument("src")
+    c.add_argument("-n", type=int, default=20)
+    c.add_argument("--layout", choices=["blur", "split"], default="blur")
+    c.add_argument("--cam", default="0,0,0.3,0.3", help="facecam box as fractions x,y,w,h (split layout)")
+    c.add_argument("--model", default="small.en")
+    c.add_argument("--job")
+    r = sub.add_parser("rank")
+    r.add_argument("title")
+    r.add_argument("items", nargs="+", help="file.mp4=Label, listed from worst to best")
+    r.add_argument("--no-voice", action="store_true")
+    a = ap.parse_args()
+    if a.cmd == "clips":
+        make_clips(a.src, a.n, a.layout, tuple(map(float, a.cam.split(","))), a.model, a.job)
+    else:
+        items = [tuple(x.split("=", 1)) if "=" in x else (x, "") for x in a.items]
+        print(make_ranking(a.title, items, voice=not a.no_voice))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

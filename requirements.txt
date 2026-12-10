@@ -1,0 +1,8 @@
+faster-whisper
+yt-dlp
+imageio-ffmpeg
+edge-tts
+numpy
+pillow
+google-api-python-client
+google-auth-oauthlib
