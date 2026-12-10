@@ -3,6 +3,12 @@
 Paste a YouTube link, get vertical clips with captions and a rating, then upload them on a schedule.
 Only post footage you made or have permission to use.
 
+## Easiest way (Windows)
+
+1. [Download the app](https://github.com/opticraider2010-lgtm/Clip/archive/refs/heads/main.zip) and unzip it.
+2. Install Python 3.11+ from python.org if you do not have it (tick "Add to PATH").
+3. Double-click `start.bat`. The app opens in your browser.
+
 ## Install (Windows, Python 3.11 or newer)
 
     pip install -r requirements.txt

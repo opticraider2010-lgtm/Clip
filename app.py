@@ -1,5 +1,5 @@
 """Local web app: make clips, connect YouTube, upload. Run: python app.py  then open http://localhost:8756"""
-import html, json, re, threading, traceback, time
+import html, json, re, threading, traceback, time, webbrowser
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote
@@ -241,5 +241,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     clipper.OUT.mkdir(exist_ok=True)
-    print(f"http://localhost:{PORT}")
-    ThreadingHTTPServer(("127.0.0.1", PORT), partial(Handler, directory=str(clipper.OUT))).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), partial(Handler, directory=str(clipper.OUT)))
+    print(f"Clip Vyrex is running at http://localhost:{PORT}  (close this window to stop it)")
+    webbrowser.open(f"http://localhost:{PORT}")
+    server.serve_forever()
