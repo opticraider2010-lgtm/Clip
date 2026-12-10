@@ -33,14 +33,22 @@ def duration(path):
     return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
 
 
-def fetch(src, work):
+def fetch(src, work, log=print):
     """Return (video path, info). Accepts a local file or a URL."""
     if Path(src).is_file():
-        return Path(src).resolve(), {"title": Path(src).stem, "channel": "", "url": ""}
+        return Path(src).resolve(), {"title": Path(src).stem, "channel": "", "url": "",
+                                     "path": str(Path(src).resolve())}
     import yt_dlp
     opts = {"format": "bv*[height<=1080]+ba/b[height<=1080]", "merge_output_format": "mp4",
             "outtmpl": str(work / "source.%(ext)s"), "ffmpeg_location": FF,
             "noplaylist": True, "quiet": True, "noprogress": True}
+
+    def hook(d):
+        total = d.get("total_bytes") or d.get("total_bytes_estimate")
+        if d.get("status") == "downloading" and total:
+            log(f"Getting the video {int(d['downloaded_bytes'] * 100 / total)}%")
+
+    opts["progress_hooks"] = [hook]
     with yt_dlp.YoutubeDL(opts) as y:
         info = y.extract_info(src, download=True)
     path = next(p for p in work.glob("source.*") if p.suffix in (".mp4", ".mkv", ".webm"))
@@ -48,14 +56,21 @@ def fetch(src, work):
                             "url": info.get("webpage_url", src), "license": info.get("license")}
 
 
-def transcribe(video, work, model_name):
+def transcribe(video, work, model_name, log=print):
     """Runs in its own process: loading the speech model twice in one program can freeze it."""
     cache = work / "words.json"
     if not cache.exists():
-        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), "_transcribe",
-                            str(video), str(cache), model_name], capture_output=True, text=True, errors="replace")
-        if p.returncode or not cache.exists():
-            raise RuntimeError("Transcribing failed: " + p.stderr[-300:])
+        errors = work / "transcribe.log"
+        with open(errors, "w", encoding="utf-8") as err:
+            p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_transcribe",
+                                  str(video), str(cache), model_name],
+                                 stdout=subprocess.PIPE, stderr=err, text=True, errors="replace")
+            for line in p.stdout:
+                if line.startswith("PCT "):
+                    log(f"Transcribing {line.split()[1]}%")
+        if p.wait() or not cache.exists():
+            raise RuntimeError("Transcribing failed: " + errors.read_text(errors="replace")[-300:])
+        errors.unlink()
     return json.loads(cache.read_text(encoding="utf-8"))
 
 
@@ -64,8 +79,14 @@ def _transcribe_now(video, cache, model_name):
 
     def run(device, compute):
         model = WhisperModel(model_name, device=device, compute_type=compute)
-        segments, _ = model.transcribe(video, word_timestamps=True, vad_filter=True)
-        return [{"s": w.start, "e": w.end, "w": w.word.strip()} for s in segments for w in s.words]
+        # beam_size=1 is about twice as fast and nearly as accurate for captions
+        segments, info = model.transcribe(video, word_timestamps=True, vad_filter=True, beam_size=1,
+                                          condition_on_previous_text=False)
+        words = []
+        for s in segments:
+            words += [{"s": w.start, "e": w.end, "w": w.word.strip()} for w in s.words]
+            print("PCT", min(99, int(s.end * 100 / max(info.duration, 1))), flush=True)
+        return words
 
     try:
         words = run("cuda", "int8_float32")
@@ -97,7 +118,7 @@ def sentences(words):
     return out
 
 
-def rate(words, loud, start, end):
+def rate(words, loud, start, end, lo=30, hi=45):
     """Heuristic 0-100 rating. It ranks moments inside one video; it does not predict views."""
     inside = [w for w in words if start <= w["s"] < end]
     length = end - start
@@ -109,7 +130,7 @@ def rate(words, loud, start, end):
                + 0.3 * any(w["w"].endswith(("?", "!")) for w in opening) + 0.06 * len(opening))
     energy = float(np.clip((np.sort(seg)[-4:].mean()) / 2.5, 0, 1))
     pace = float(np.clip((len(inside) / length - 1.0) / 2.5, 0, 1))
-    fit = 1.0 if 18 <= length <= 35 else max(0.0, 1 - abs(length - 26) / 30)
+    fit = 1.0 if lo <= length <= hi else max(0.0, 1 - min(abs(length - lo), abs(length - hi)) / 15)
     ending = 1.0 if inside[-1]["w"].endswith((".", "?", "!")) else 0.3
     parts = {"hook": hook, "energy": energy, "pace": pace, "length": fit, "ending": ending}
     score = 30 * hook + 30 * energy + 15 * pace + 15 * fit + 10 * ending
@@ -117,17 +138,20 @@ def rate(words, loud, start, end):
     return round(score), {k: round(v * 100) for k, v in parts.items()}, peak
 
 
-def pick(words, loud, n, lo=14, hi=45):
+def pick(words, loud, n, lo=30, hi=45):
     sents = sentences(words)
     cands = []
     for i, first in enumerate(sents):
         start = max(0.0, first[0]["s"] - 0.15)
         for last in sents[i:]:
             end = last[-1]["e"] + 0.35
-            if end - start > hi:
+            if end - start > hi + 15:
                 break
-            if end - start >= lo:
-                score, parts, peak = rate(words, loud, start, end)
+            if end - start < lo:
+                continue
+            final = sum(y - x for x, y in tighten(words, loud, start, end))  # length after cuts
+            if lo <= final <= hi:
+                score, parts, peak = rate(words, loud, start, end, lo, hi)
                 cands.append({"start": start, "end": end, "score": score, "parts": parts, "peak": peak})
     chosen = []
     for c in sorted(cands, key=lambda c: -c["score"]):
@@ -195,6 +219,33 @@ def caption_events(words, start, end):
     return out
 
 
+def tighten(words, loud, start, end, gap=1.0):
+    """Parts of the clip to keep, relative to start. Cuts long pauses only when they are also
+    quiet, so a loud silent reaction stays in."""
+    inside = [w for w in words if start <= w["s"] < end]
+    keep, begin = [], 0.0
+    for a, b in zip(inside, inside[1:]):
+        if b["s"] - a["e"] > gap:
+            seg = loud[int(a["e"] * 2) + 1: int(b["s"] * 2)]
+            if len(seg) and seg.max() < 0:
+                keep.append((begin, a["e"] + 0.3 - start))
+                begin = b["s"] - 0.2 - start
+    keep.append((begin, end - start))
+    return keep
+
+
+def squeeze(t, keep):
+    """Where time t (relative to the clip start) lands after the cuts."""
+    out = 0.0
+    for a, b in keep:
+        if t < a:
+            return out
+        if t <= b:
+            return out + t - a
+        out += b - a
+    return out
+
+
 def layout_filter(layout, cam):
     if layout == "split":
         x, y, w, h = cam
@@ -208,12 +259,19 @@ def layout_filter(layout, cam):
             f"[b]scale={W}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[v0]")
 
 
-def render(video, start, end, ass_text, out, layout="blur", cam=(0, 0, .3, .3), punch=None):
+def render(video, start, end, ass_text, out, layout="blur", cam=(0, 0, .3, .3), punch=None, keep=None):
+    """keep and punch are relative to start; punch is on the timeline after the cuts."""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     ass = out.with_suffix(".ass")
     ass.write_text(ASS_HEAD + ass_text, encoding="utf-8")
     graph = layout_filter(layout, cam)
+    pick_video, pick_audio = "null", "anull"
+    if keep and len(keep) > 1:
+        expr = "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in keep)
+        pick_video = f"fps=30,select='{expr}',setpts=N/30/TB"
+        pick_audio = f"aselect='{expr}',asetpts=N/SR/TB"
+    graph = f"[0:v]{pick_video}[vin];" + graph.replace("[0:v]", "[vin]")
     last = "v0"
     if punch is not None:  # zoom punch-in on the loudest moment
         z = f"if(between(t,{punch:.2f},{punch + 1.6:.2f}),1.14,1)"
@@ -221,9 +279,19 @@ def render(video, start, end, ass_text, out, layout="blur", cam=(0, 0, .3, .3), 
                   f"crop={W}:{H}[v1]")
         last = "v1"
     graph += f";[{last}]fps=30,setsar=1,ass={ass.name},format=yuv420p[v]"
+    # sound effects are generated here: a whoosh to open, a low boom on the zoom punch
+    stereo = "aformat=sample_rates=48000:channel_layouts=stereo"
+    graph += (f";[0:a]{pick_audio},{stereo}[voice];anoisesrc=d=0.35:c=pink:r=48000:a=0.5,highpass=f=900,"
+              f"afade=t=in:d=0.22,afade=t=out:st=0.22:d=0.13,{stereo}[whoosh]")
+    sounds = "[voice][whoosh]"
+    if punch is not None:
+        ms = max(0, int(punch * 1000))
+        graph += f";sine=f=58:d=0.5:r=48000,afade=t=out:d=0.5,volume=2.5,{stereo},adelay={ms}|{ms}[boom]"
+        sounds += "[boom]"
+    graph += (f";{sounds}amix=inputs={sounds.count('[')}:duration=first:normalize=0,"
+              f"loudnorm=I=-14:TP=-1.5,aresample=48000[a]")
     common = ["-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", Path(video).resolve(),
-              "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?",
-              "-af", "loudnorm=I=-14:TP=-1.5", "-ar", 48000, "-ac", 2, "-c:a", "aac", "-b:a", "160k"]
+              "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-c:a", "aac", "-b:a", "160k"]
     try:
         ff(*common, "-c:v", "h264_nvenc", "-preset", "p5", "-cq", 23, "-b:v", 0, out.name, cwd=out.parent)
     except RuntimeError:
@@ -248,32 +316,41 @@ def describe(kind, title, info):
     return "\n\n".join(x for x in (line, credit, f"{tag} {tags}".strip()) if x)
 
 
-def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="small.en", job=None, log=print):
+def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="base.en", job=None, log=print,
+               lo=30, hi=45, from_s=0, to_s=None):
     job = job or re.sub(r"\W+", "-", src)[-40:].strip("-")
     work = OUT / job
     work.mkdir(parents=True, exist_ok=True)
     log("Getting the video")
-    video, info = fetch(src, work)
+    video, info = fetch(src, work, log)
     log("Transcribing")
-    words = transcribe(video, work, model)
+    words = transcribe(video, work, model, log)
     log("Finding the best moments")
-    chosen = pick(words, loudness(video, work), n)
+    loud = loudness(video, work)
+    wanted = [w for w in words if w["s"] >= from_s and (not to_s or w["e"] <= to_s)]
+    chosen = pick(wanted, loud, n, lo, hi)
     if not chosen:
-        raise RuntimeError("No speech-based moments found. This tool needs talking in the video.")
+        raise RuntimeError(f"No {lo}-{hi} second moments with talking found. Try a shorter length or a wider time range.")
     clips = []
     for i, c in enumerate(chosen, 1):
         log(f"Rendering clip {i}/{len(chosen)}")
         title = title_for(words, c["start"], c["end"])
-        length = c["end"] - c["start"]
-        ass = event(0, length, "Title", title.upper()) + caption_events(words, c["start"], c["end"])
+        keep = tighten(words, loud, c["start"], c["end"])
+        length = sum(y - x for x, y in keep)
+        moved = [{**w, "s": squeeze(w["s"] - c["start"], keep), "e": squeeze(w["e"] - c["start"], keep)}
+                 for w in words if c["start"] <= w["s"] < c["end"]]
+        ass = event(0, length, "Title", title.upper()) + caption_events(moved, 0, length)
         if info["channel"]:
             ass += event(0, length, "Credit", "from: " + clean(info["channel"]))
         name = f"clip{i:02d}_score{c['score']}.mp4"
-        render(video, c["start"], c["end"], ass, work / name, layout, cam, punch=c["peak"] - c["start"])
+        render(video, c["start"], c["end"], ass, work / name, layout, cam,
+               punch=squeeze(c["peak"] - c["start"], keep), keep=keep)
         clips.append({"file": name, "title": title, "description": describe("clip", title, info),
                       "score": c["score"], "parts": c["parts"],
-                      "start": round(c["start"], 1), "seconds": round(length, 1)})
-    (work / "report.json").write_text(json.dumps({"source": info, "clips": clips}, indent=2), encoding="utf-8")
+                      "start": round(c["start"], 1), "seconds": round(c["end"] - c["start"], 1),
+                      "cut": round(c["end"] - c["start"] - length, 1)})
+        # saved after every clip, so the app can show each one as soon as it is ready
+        (work / "report.json").write_text(json.dumps({"source": info, "clips": clips}, indent=2), encoding="utf-8")
     write_report(work, info, clips)
     log(f"Done: {len(clips)} clips in {work}")
     return work
@@ -300,7 +377,7 @@ RANK_COLORS = ["&H00D7FF&", "&HE0E0E0&", "&H3C8CE0&", "&H66FF66&", "&HFFCC33&",
                "&HFF66CC&", "&H6666FF&", "&HFFFF66&", "&H99FF99&", "&HCC99FF&"]
 
 
-def make_ranking(title, items, voice=True, out=None, max_each=11.0, info=None):
+def make_ranking(title, items, voice=True, out=None, max_each=11.0, info=None, log=print):
     """items: [(path, label)] or [(path, label, start, end, words)] in play order.
     Counts down, so the last item is number 1."""
     out = Path(out or OUT / "rankings" / (re.sub(r"\W+", "-", title).strip("-") + ".mp4")).resolve()
@@ -312,6 +389,7 @@ def make_ranking(title, items, voice=True, out=None, max_each=11.0, info=None):
                + " ".join(words_in_title[half:]))
     parts = []
     for i, (path, label, *cut) in enumerate(items):
+        log(f"Rendering ranking part {i + 1}/{n}")
         rank = n - i
         start = cut[0] if cut else 0
         length = min(cut[1] - start if cut else duration(path), max_each)
@@ -362,15 +440,17 @@ def main():
     c.add_argument("-n", type=int, default=20)
     c.add_argument("--layout", choices=["blur", "split"], default="blur")
     c.add_argument("--cam", default="0,0,0.3,0.3", help="facecam box as fractions x,y,w,h (split layout)")
-    c.add_argument("--model", default="small.en")
+    c.add_argument("--model", default="base.en")
     c.add_argument("--job")
+    c.add_argument("--min", type=int, default=30, help="shortest clip in seconds")
+    c.add_argument("--max", type=int, default=45, help="longest clip in seconds")
     r = sub.add_parser("rank")
     r.add_argument("title")
     r.add_argument("items", nargs="+", help="file.mp4=Label, listed from worst to best")
     r.add_argument("--no-voice", action="store_true")
     a = ap.parse_args()
     if a.cmd == "clips":
-        make_clips(a.src, a.n, a.layout, tuple(map(float, a.cam.split(","))), a.model, a.job)
+        make_clips(a.src, a.n, a.layout, tuple(map(float, a.cam.split(","))), a.model, a.job, lo=a.min, hi=a.max)
     else:
         items = [tuple(x.split("=", 1)) if "=" in x else (x, "") for x in a.items]
         print(make_ranking(a.title, items, voice=not a.no_voice))

@@ -29,8 +29,16 @@ Ranking items are listed worst first; the last one is number 1.
 The 0-100 rating compares moments inside one video (hook, loudness, pace, length, clean ending).
 It does not predict views. Compare it with your real retention after about 20 uploads.
 It needs talking in the video, so silent pet footage works only in `rank` mode.
+Clips are 30 to 45 seconds by default; the app also lets you pick lengths and a time range.
+The downloaded video is deleted after clipping to save space.
 
-## Connect YouTube (once, about 10 minutes)
+## Post to YouTube (no setup)
+
+Press **Post to YouTube** on a clip. The app copies the description, opens YouTube's upload page and
+highlights the video file. Drag it in (the title fills itself), press Ctrl+V in the description, publish.
+Use the browser that is signed in to your channel.
+
+## Optional: publish from inside the app (needs a Google API key)
 
 In the app: paste a link, pick Streamer clips or Ranking video, watch each clip with its rating, then press Publish now or Schedule.
 One-time setup: follow the setup box, choose the downloaded key file, press Connect YouTube.
