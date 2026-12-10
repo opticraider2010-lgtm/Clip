@@ -167,6 +167,11 @@ def stamp(t):
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
 
 
+def no_emoji(text):
+    """The font burned into the video has no emojis, so they only go in the YouTube title."""
+    return re.sub(r"[☀-➿️‍🀀-🫿]", "", text).strip()
+
+
 def clean(text):
     return re.sub(r"[{}\\\n]", "", text)
 
@@ -362,12 +367,14 @@ def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="base.en", jo
         ai = c.get("ai", {})
         title = clean(ai.get("title") or judge.comment_title(ctx, c["start"], c["end"])
                       or title_for(words, c["start"], c["end"]) or info["title"][:60])
+        if not ai.get("title") and info["channel"] and info["channel"].lower() not in title.lower():
+            title = f"{info['channel']}: {title}"
         tags = judge.hashtags(info, ai["hashtags"]) if ai.get("hashtags") else base_tags
         keep = tighten(words, loud, c["start"], c["end"])
         length = sum(y - x for x, y in keep)
         moved = [{**w, "s": squeeze(w["s"] - c["start"], keep), "e": squeeze(w["e"] - c["start"], keep)}
                  for w in words if c["start"] <= w["s"] < c["end"]]
-        ass = event(0, length, "Title", title.upper()) + caption_events(moved, 0, length)
+        ass = event(0, length, "Title", no_emoji(title).upper()) + caption_events(moved, 0, length)
         if info["channel"]:
             ass += event(0, length, "Credit", "from: " + clean(info["channel"]))
         name = f"clip{i:02d}_score{c['score']}.mp4"
