@@ -144,7 +144,7 @@ def make(url, n, layout, kind, title, lo=30, hi=45, from_s=0, to_s=None):
                            lo=lo, hi=hi, from_s=from_s, to_s=to_s)
         if ranking:
             clips = upload.pending(job)[0]["clips"]
-            rank(job, title, [(i, " ".join(c["title"].split()[:3])) for i, c in enumerate(clips)])
+            rank(job, title, [(i, " ".join([w for w in c["title"].split() if w[0] != "#"][:3])) for i, c in enumerate(clips)])
         else:
             log("Your clips are ready.")
     finally:
@@ -264,7 +264,7 @@ def clip_card(job, i, c, done, connected, when_next=""):
     return f"""<article class=clip data-file='{esc(c['file'])}'><div class=screen><video src='{src}' controls preload=metadata></video>{badge}</div>
 <div class=bars>{bars}</div>
 <form method=post><input type=hidden name=job value='{esc(job.name)}'><input type=hidden name=i value={i}>
-<input name=title value='{esc(c['title'])}' maxlength=91 aria-label=Title>
+<input name=title value='{esc(c['title'])}' maxlength=100 aria-label=Title>
 <details><summary>Description and hashtags</summary><div><textarea name=description rows=6>{esc(c.get('description', ''))}</textarea>
 <button type=button class=quiet onclick=copyText(this)>Copy description</button></div></details>
 <div class=row style='margin-top:10px'><button type=button onclick=post(this)>Post to YouTube</button>
@@ -299,7 +299,7 @@ def ranking_box(job):
     source = report.get("source", {})
     if job.name == "rankings" or not (source.get("url") or source.get("path")) or len(report["clips"]) < 3:
         return ""
-    rows = "".join(f"<label>{n}.<input name=label{n - 1} maxlength=22 value='{esc(' '.join(c['title'].split()[:3]))}'></label>"
+    rows = "".join(f"<label>{n}.<input name=label{n - 1} maxlength=22 value='{esc(' '.join([w for w in c['title'].split() if w[0] != '#'][:3]))}'></label>"
                    for n, c in enumerate(report["clips"][:5], 1))
     return f"""<h2>Turn these into a ranking video</h2><p class=note>Rewrite the labels before you make it.</p>
 <form method=post action=/rank class=rankform><input type=hidden name=job value='{esc(job.name)}'>

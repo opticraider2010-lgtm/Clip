@@ -380,7 +380,7 @@ def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="base.en", jo
         name = f"clip{i:02d}_score{c['score']}.mp4"
         render(video, c["start"], c["end"], ass, work / name, layout, cam,
                punch=squeeze(c["peak"] - c["start"], keep), keep=keep)
-        clips.append({"file": name, "title": title, "description": judge.description(title, ai.get("why"), info, tags),
+        clips.append({"file": name, "title": judge.tagged_title(title, tags), "description": judge.description(title, ai.get("why"), info, tags),
                       "why": ai.get("why", ""),
                       "score": c["score"], "parts": c["parts"],
                       "start": round(c["start"], 1), "seconds": round(c["end"] - c["start"], 1),
@@ -460,7 +460,7 @@ def make_ranking(title, items, voice=True, out=None, max_each=11.0, info=None, l
     report = out.parent / "report.json"
     data = json.loads(report.read_text(encoding="utf-8")) if report.exists() else {"source": {}, "clips": []}
     data["clips"] = [c for c in data["clips"] if c["file"] != out.name]
-    data["clips"].append({"file": out.name, "title": f"Ranking the {title} 😂",
+    data["clips"].append({"file": out.name, "title": judge.tagged_title(f"Ranking the {title} 😂", "#ranking #funny"),
                           "description": describe("ranking", title, info or {})})
     report.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return out

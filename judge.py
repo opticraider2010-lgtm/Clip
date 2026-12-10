@@ -127,10 +127,21 @@ def hashtags(info, extra=()):
     return " ".join("#" + t for t in [*tags, "shorts"] if t)
 
 
+def tagged_title(title, tags, limit=100):
+    """Title plus up to three hashtags, inside YouTube's 100 character limit."""
+    picks = [t for t in tags.split() if t != "#shorts"][:2] + ["#shorts"]
+    for t in picks:
+        if len(f"{title} {t}".encode("utf-16-le")) // 2 <= limit:
+            title = f"{title} {t}"
+    return title
+
+
 def description(title, why, info, tags):
     channel = info.get("channel", "")
     lines = [title, why or (f"From: {info['title']}" if channel else ""),
-             f"Credit: {channel} {info.get('url', '')}".strip() if channel else "", tags]
+             f"Credit: {channel} {info.get('url', '')}".strip() if channel else "",
+             "Licensed under Creative Commons Attribution, edited into a Short."
+             if "Creative Commons" in str(info.get("license")) else "", tags]
     return "\n\n".join(x for x in lines if x)
 
 
