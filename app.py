@@ -257,6 +257,8 @@ def clip_card(job, i, c, done, connected, when_next=""):
     if "start" in c:
         bars += (f"<span>time</span><span>{clock(c['start'])} to {clock(c['start'] + c['seconds'])} "
                  f"({round(c['seconds'] - c.get('cut', 0))}s clip)</span>")
+    if c.get("why"):
+        bars += f"<span>why</span><span>{esc(c['why'])}</span>"
     if c.get("cut"):
         bars += f"<span>cut</span><span>{c['cut']}s of dead air removed</span>"
     return f"""<article class=clip data-file='{esc(c['file'])}'><div class=screen><video src='{src}' controls preload=metadata></video>{badge}</div>
@@ -283,7 +285,8 @@ def results(job):
         cards.reverse()  # newest first
     note = "Post only footage you made or have permission to use."
     if job.name != "rankings":
-        note = "Best first. The score compares moments inside this video; it can't predict views. " + note
+        note = (f"Best first. {esc(report.get('judged', ''))} "
+                "The score compares moments inside this video; it can't predict views. ") + note
     return (f"<h2>{esc(job_name(job))}</h2><p class=note>{note}</p><div class=grid data-job='{esc(job.name)}'>{''.join(cards)}</div>"
             + ranking_box(job)
             + f"<form method=post action=/delete onsubmit=\"return confirm('Delete these videos from this PC?')\">"
@@ -341,8 +344,8 @@ def progress():
         step, done = 0, 2 + pct * .13
     elif text.startswith("Transcribing"):
         step, done = 1, 15 + pct * .5
-    elif text.startswith("Finding"):
-        step, done = 2, 67
+    elif text.startswith(("Finding", "Watching", "Judging", "Asking")):
+        step, done = 2, {"F": 66, "W": 67, "J": 68, "A": 69}[text[0]]
     elif text.startswith("Rendering clip"):
         step, done = 3, 70 + share * (15 if state["ranking"] else 29)
     elif text.startswith("Rendering ranking"):

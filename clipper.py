@@ -4,10 +4,13 @@
   python clipper.py rank   "Funniest Moments" a.mp4=Label b.mp4=Label ... [--no-voice]
 """
 import argparse, asyncio, html, json, os, re, subprocess, sys, wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 import imageio_ffmpeg
+
+import judge
 
 ROOT = Path(__file__).parent
 OUT = ROOT / "out"
@@ -41,7 +44,10 @@ def fetch(src, work, log=print):
     import yt_dlp
     opts = {"format": "bv*[height<=1080]+ba/b[height<=1080]", "merge_output_format": "mp4",
             "outtmpl": str(work / "source.%(ext)s"), "ffmpeg_location": FF,
-            "noplaylist": True, "quiet": True, "noprogress": True}
+            "noplaylist": True, "quiet": True, "noprogress": True,
+            # the top comments, for the ones that point at a moment
+            "getcomments": True, "extractor_args": {"youtube": {"max_comments": ["400", "400", "0", "0"],
+                                                                "comment_sort": ["top"]}}}
 
     def hook(d):
         total = d.get("total_bytes") or d.get("total_bytes_estimate")
@@ -53,7 +59,8 @@ def fetch(src, work, log=print):
         info = y.extract_info(src, download=True)
     path = next(p for p in work.glob("source.*") if p.suffix in (".mp4", ".mkv", ".webm"))
     return path.resolve(), {"title": info.get("title", ""), "channel": info.get("channel", ""),
-                            "url": info.get("webpage_url", src), "license": info.get("license")}
+                            "url": info.get("webpage_url", src), "license": info.get("license"),
+                            **judge.signals(info)}
 
 
 def transcribe(video, work, model_name, log=print):
@@ -118,43 +125,36 @@ def sentences(words):
     return out
 
 
-def rate(words, loud, start, end, lo=30, hi=45):
-    """Heuristic 0-100 rating. It ranks moments inside one video; it does not predict views."""
-    inside = [w for w in words if start <= w["s"] < end]
-    length = end - start
-    seg = loud[int(start * 2): int(end * 2) + 1]
-    if not inside or not len(seg):
-        return 0, {}, start
-    opening = [w for w in inside if w["s"] < start + 3]
-    hook = min(1.0, 0.25 * sum(w["w"].lower().strip(".,!?") in HOOK_WORDS for w in opening)
-               + 0.3 * any(w["w"].endswith(("?", "!")) for w in opening) + 0.06 * len(opening))
-    energy = float(np.clip((np.sort(seg)[-4:].mean()) / 2.5, 0, 1))
-    pace = float(np.clip((len(inside) / length - 1.0) / 2.5, 0, 1))
-    fit = 1.0 if lo <= length <= hi else max(0.0, 1 - min(abs(length - lo), abs(length - hi)) / 15)
-    ending = 1.0 if inside[-1]["w"].endswith((".", "?", "!")) else 0.3
-    parts = {"hook": hook, "energy": energy, "pace": pace, "length": fit, "ending": ending}
-    score = 30 * hook + 30 * energy + 15 * pace + 15 * fit + 10 * ending
-    peak = start + int(np.argmax(seg)) * 0.5
-    return round(score), {k: round(v * 100) for k, v in parts.items()}, peak
-
-
-def pick(words, loud, n, lo=30, hi=45):
-    sents = sentences(words)
-    cands = []
+def pick(ctx, lo=30, hi=45, from_s=0, to_s=None):
+    """Every moment worth considering, best first. Overlaps are removed later."""
+    words, loud = ctx["words"], ctx["loud"]
+    to_s = to_s or len(loud) / 2
+    spans = []
+    sents = sentences([w for w in words if w["s"] >= from_s and w["e"] <= to_s])
     for i, first in enumerate(sents):
         start = max(0.0, first[0]["s"] - 0.15)
         for last in sents[i:]:
             end = last[-1]["e"] + 0.35
             if end - start > hi + 15:
                 break
-            if end - start < lo:
-                continue
-            final = sum(y - x for x, y in tighten(words, loud, start, end))  # length after cuts
-            if lo <= final <= hi:
-                score, parts, peak = rate(words, loud, start, end, lo, hi)
-                cands.append({"start": start, "end": end, "score": score, "parts": parts, "peak": peak})
+            if end - start >= lo and lo <= sum(y - x for x, y in tighten(words, loud, start, end)) <= hi:
+                spans.append((start, end))
+    if ctx["heat"] is not None:  # the most replayed spots count even when nobody is talking
+        length = (lo + hi) / 2
+        for t in np.argsort(ctx["heat"])[::-1][::10][:40] / 2:
+            start = min(max(from_s, t - 0.5 * length), to_s - length)
+            if start >= from_s:
+                spans.append((float(start), float(start + length)))
+    cands = []
+    for start, end in spans:
+        score, parts, peak = judge.score(ctx, start, end, HOOK_WORDS)
+        cands.append({"start": start, "end": end, "score": score, "parts": parts, "peak": peak})
+    return sorted(cands, key=lambda c: -c["score"])
+
+
+def apart(cands, n):
     chosen = []
-    for c in sorted(cands, key=lambda c: -c["score"]):
+    for c in cands:
         if all(c["end"] <= o["start"] or c["start"] >= o["end"] for o in chosen):
             chosen.append(c)
         if len(chosen) == n:
@@ -301,6 +301,8 @@ def render(video, start, end, ass_text, out, layout="blur", cam=(0, 0, .3, .3), 
 
 def title_for(words, start, end):
     inside = [w for w in words if start <= w["s"] < end]
+    if not inside:
+        return ""
     best = max(sentences(inside), key=lambda s: sum(x["w"].lower().strip(".,!?") in HOOK_WORDS for x in s)
                + s[-1]["w"].endswith(("?", "!")) * 2 - abs(len(s) - 7) * 0.2)
     return clean(" ".join(w["w"] for w in best[:8])).rstrip(".,")
@@ -316,6 +318,10 @@ def describe(kind, title, info):
     return "\n\n".join(x for x in (line, credit, f"{tag} {tags}".strip()) if x)
 
 
+def slim(info):
+    return {k: v for k, v in info.items() if k not in ("heat", "comments")}
+
+
 def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="base.en", job=None, log=print,
                lo=30, hi=45, from_s=0, to_s=None):
     job = job or re.sub(r"\W+", "-", src)[-40:].strip("-")
@@ -324,17 +330,39 @@ def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="base.en", jo
     log("Getting the video")
     video, info = fetch(src, work, log)
     log("Transcribing")
+    pool = ThreadPoolExecutor(1)  # the picture check runs while the speech model works
+    moving = pool.submit(judge.motion, FF, video)
     words = transcribe(video, work, model, log)
+    pool.shutdown(wait=False)
     log("Finding the best moments")
     loud = loudness(video, work)
-    wanted = [w for w in words if w["s"] >= from_s and (not to_s or w["e"] <= to_s)]
-    chosen = pick(wanted, loud, n, lo, hi)
-    if not chosen:
-        raise RuntimeError(f"No {lo}-{hi} second moments with talking found. Try a shorter length or a wider time range.")
+    log("Watching the picture")
+    ctx = {"words": words, "loud": loud, "motion": moving.result(),
+           "heat": judge.heat_track(info.get("heat"), len(loud)), "comments": info.get("comments", [])}
+    log("Judging the moments")
+    shortlist = apart(pick(ctx, lo, hi, from_s, to_s), min(12, max(8, 2 * n)))
+    if not shortlist:
+        raise RuntimeError(f"No {lo}-{hi} second moments found. Try a shorter length or a wider time range.")
+    log("Asking the AI about the best moments")
+    verdicts, ai_note = judge.review(FF, video, info, ctx, shortlist)
+    for i, c in enumerate(shortlist):
+        if i in verdicts:  # the AI saw it; the viewer signals still count for something
+            c.update(ai=verdicts[i], score=round(0.65 * verdicts[i]["score"] + 0.35 * c["score"]))
+        elif verdicts:
+            c["score"] = round(0.35 * c["score"])
+    chosen = apart(sorted(shortlist, key=lambda c: -c["score"]), n)
+    used = [x for x, have in (("most replayed", ctx["heat"] is not None), ("viewer comments", ctx["comments"]))
+            if have]
+    judged = (f"Scored from {' and '.join(used)}, plus sound and picture. " if used
+              else "No viewer data for this video, so scored from sound, picture and dialogue. ") + ai_note
+    base_tags = judge.hashtags(info)
     clips = []
     for i, c in enumerate(chosen, 1):
         log(f"Rendering clip {i}/{len(chosen)}")
-        title = title_for(words, c["start"], c["end"])
+        ai = c.get("ai", {})
+        title = clean(ai.get("title") or judge.comment_title(ctx, c["start"], c["end"])
+                      or title_for(words, c["start"], c["end"]) or info["title"][:60])
+        tags = judge.hashtags(info, ai["hashtags"]) if ai.get("hashtags") else base_tags
         keep = tighten(words, loud, c["start"], c["end"])
         length = sum(y - x for x, y in keep)
         moved = [{**w, "s": squeeze(w["s"] - c["start"], keep), "e": squeeze(w["e"] - c["start"], keep)}
@@ -345,12 +373,14 @@ def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="base.en", jo
         name = f"clip{i:02d}_score{c['score']}.mp4"
         render(video, c["start"], c["end"], ass, work / name, layout, cam,
                punch=squeeze(c["peak"] - c["start"], keep), keep=keep)
-        clips.append({"file": name, "title": title, "description": describe("clip", title, info),
+        clips.append({"file": name, "title": title, "description": judge.description(title, ai.get("why"), info, tags),
+                      "why": ai.get("why", ""),
                       "score": c["score"], "parts": c["parts"],
                       "start": round(c["start"], 1), "seconds": round(c["end"] - c["start"], 1),
                       "cut": round(c["end"] - c["start"] - length, 1)})
         # saved after every clip, so the app can show each one as soon as it is ready
-        (work / "report.json").write_text(json.dumps({"source": info, "clips": clips}, indent=2), encoding="utf-8")
+        (work / "report.json").write_text(json.dumps({"source": slim(info), "judged": judged, "clips": clips}, indent=2),
+                                          encoding="utf-8")
     write_report(work, info, clips)
     log(f"Done: {len(clips)} clips in {work}")
     return work

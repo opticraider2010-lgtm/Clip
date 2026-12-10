@@ -32,6 +32,16 @@ It needs talking in the video, so silent pet footage works only in `rank` mode.
 Clips are 30 to 45 seconds by default; the app also lets you pick lengths and a time range.
 The downloaded video is deleted after clipping to save space.
 
+## How clips are picked
+
+Moments are scored from YouTube's "most replayed" graph and timestamped viewer comments on the source
+video, plus loud reactions, picture movement, the opening line and the ending. Hashtags come from the
+video's tags and YouTube search suggestions.
+
+**AI review (optional):** if the Claude Code program on the PC is signed in (`claude auth login`), it
+looks at frames and dialogue from the best moments, picks the winners and writes titles. This sends
+those frames, dialogue and comments to Anthropic and uses your Claude plan.
+
 ## Post to YouTube (no setup)
 
 Press **Post to YouTube** on a clip. The app copies the description, opens YouTube's upload page and
