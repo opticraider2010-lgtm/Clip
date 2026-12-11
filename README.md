@@ -42,6 +42,14 @@ video's tags and YouTube search suggestions.
 looks at frames and dialogue from the best moments, picks the winners and writes titles. This sends
 those frames, dialogue and comments to Anthropic and uses your Claude plan.
 
+## Framing, gameplay and stopping
+
+- **Automatic framing** puts a face cam on top when the AI sees one, otherwise zooms in to fill the screen.
+- **Gameplay underneath:** press *Open gameplay folder*, drop in a gameplay video you recorded, refresh,
+  and tick the box.
+- **Stop** ends a run; clips already finished are kept.
+- Slurs are muted and masked in captions, and strong swearing is masked.
+
 ## Post to YouTube (no setup)
 
 Press **Post to YouTube** on a clip. The app copies the description, opens YouTube's upload page and

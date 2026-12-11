@@ -3,7 +3,7 @@
   python clipper.py clips  <youtube link or file> [-n 20] [--layout blur|split] [--cam x,y,w,h]
   python clipper.py rank   "Funniest Moments" a.mp4=Label b.mp4=Label ... [--no-voice]
 """
-import argparse, asyncio, html, json, os, re, subprocess, sys, wave
+import argparse, asyncio, html, json, os, random, re, subprocess, sys, threading, wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -21,11 +21,32 @@ HOOK_WORDS = set("what why how no bro wait oh stop never insane crazy actually w
                  "omg look watch secret worst best first".split())
 
 
+STOP = threading.Event()  # set by the app's Stop button
+GAMEPLAY = ROOT / "gameplay"  # your own recordings to play underneath clips
+
+
+class Stopped(Exception):
+    pass
+
+
 def ff(*args, cwd=None):
-    p = subprocess.run([FF, "-y", "-hide_banner", "-loglevel", "error", *map(str, args)],
-                       cwd=cwd, capture_output=True, text=True, errors="replace")
+    p = subprocess.Popen([FF, "-y", "-hide_banner", "-loglevel", "error", *map(str, args)], cwd=cwd,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+    while True:
+        try:
+            _, err = p.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if STOP.is_set():
+                p.kill()
+                p.communicate()
+                raise Stopped()
     if p.returncode:
-        raise RuntimeError("ffmpeg failed: " + p.stderr[-1500:])
+        raise RuntimeError("ffmpeg failed: " + err[-1500:])
+
+
+def gameplay_files():
+    return [p for p in GAMEPLAY.glob("*") if p.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm")]
 
 
 def duration(path):
@@ -72,9 +93,14 @@ def transcribe(video, work, model_name, log=print):
             p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_transcribe",
                                   str(video), str(cache), model_name],
                                  stdout=subprocess.PIPE, stderr=err, text=True, errors="replace")
-            for line in p.stdout:
-                if line.startswith("PCT "):
-                    log(f"Transcribing {line.split()[1]}%")
+            try:
+                for line in p.stdout:
+                    if line.startswith("PCT "):
+                        log(f"Transcribing {line.split()[1]}%")
+            except BaseException:  # stopped: don't leave the speech model running
+                p.kill()
+                p.wait()
+                raise
         if p.wait() or not cache.exists():
             raise RuntimeError("Transcribing failed: " + errors.read_text(errors="replace")[-300:])
         errors.unlink()
@@ -172,7 +198,19 @@ def no_emoji(text):
     return re.sub(r"[☀-➿️‍🀀-🫿]", "", text).strip()
 
 
+# slurs are muted and masked; strong swearing is only masked. Both get Shorts held back or removed.
+SLURS = re.compile(r"\b(n+i+(g{2,}(a+h?|e+r+)|g+a+h?)s?|f+a+g+(g+o+t+)?s?|r+e+t+a+r+d+(s|ed)?)\b", re.I)
+SWEARS = re.compile(r"\b(\w*fuck\w*|\w*shit\w*|bitch\w*|cunt\w*)\b", re.I)
+
+
+def censor(text):
+    for pattern in (SLURS, SWEARS):
+        text = pattern.sub(lambda m: m[0][0] + "*" * (len(m[0]) - 1), text)
+    return text
+
+
 def clean(text):
+    text = censor(text)
     return re.sub(r"[{}\\\n]", "", text)
 
 
@@ -258,24 +296,37 @@ def layout_filter(layout, cam):
                 f"[a]crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},scale={W}:704:force_original_aspect_ratio=increase,crop={W}:704[top];"
                 f"[b]scale={W}:1216:force_original_aspect_ratio=increase,crop={W}:1216[bot];"
                 f"[top][bot]vstack[v0]")
+    # "zoom" cuts the sides off to a square, so the picture is nearly twice as tall on a phone
+    front = "crop='min(iw,ih)':ih," if layout == "zoom" else ""
     return (f"[0:v]split[a][b];"
             f"[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,"
             f"scale={W}:{H},eq=brightness=-0.12[bg];"
-            f"[b]scale={W}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[v0]")
+            f"[b]{front}scale={W}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[v0]")
 
 
-def render(video, start, end, ass_text, out, layout="blur", cam=(0, 0, .3, .3), punch=None, keep=None):
-    """keep and punch are relative to start; punch is on the timeline after the cuts."""
+def render(video, start, end, ass_text, out, layout="blur", cam=(0, 0, .3, .3), punch=None, keep=None, under=None, mute=()):
+    """keep and punch are relative to start; punch is on the timeline after the cuts.
+    under is (gameplay file, where to start in it) to play below the clip."""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     ass = out.with_suffix(".ass")
-    ass.write_text(ASS_HEAD + ass_text, encoding="utf-8")
+    # with gameplay underneath, the captions sit on the seam between the two pictures
+    head = ASS_HEAD.replace(",60,60,520,1", ",60,60,830,1") if under else ASS_HEAD
+    if layout == "split" and not under:  # keep the title off the face: put it just under the camera
+        head = head.replace(",60,60,150,1", ",60,60,730,1")
+    ass.write_text(head + ass_text, encoding="utf-8")
     graph = layout_filter(layout, cam)
     pick_video, pick_audio = "null", "anull"
     if keep and len(keep) > 1:
         expr = "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in keep)
         pick_video = f"fps=30,select='{expr}',setpts=N/30/TB"
         pick_audio = f"aselect='{expr}',asetpts=N/SR/TB"
+    if under:
+        fit = ("force_original_aspect_ratio=decrease,pad=1080:1056:(ow-iw)/2:(oh-ih)/2" if layout == "blur"
+               else "force_original_aspect_ratio=increase,crop=1080:1056")
+        graph = (f"[vin]fps=30,scale=1080:1056:{fit},setsar=1[top];[1:v]fps=30,"
+                 f"scale=1080:864:force_original_aspect_ratio=increase,crop=1080:864,setsar=1[bot];"
+                 f"[top][bot]vstack=shortest=1[v0]")
     graph = f"[0:v]{pick_video}[vin];" + graph.replace("[0:v]", "[vin]")
     last = "v0"
     if punch is not None:  # zoom punch-in on the loudest moment
@@ -286,7 +337,9 @@ def render(video, start, end, ass_text, out, layout="blur", cam=(0, 0, .3, .3), 
     graph += f";[{last}]fps=30,setsar=1,ass={ass.name},format=yuv420p[v]"
     # sound effects are generated here: a whoosh to open, a low boom on the zoom punch
     stereo = "aformat=sample_rates=48000:channel_layouts=stereo"
-    graph += (f";[0:a]{pick_audio},{stereo}[voice];anoisesrc=d=0.35:c=pink:r=48000:a=0.5,highpass=f=900,"
+    quiet = "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in mute)
+    quiet = f",volume=0:enable='{quiet}'" if quiet else ""
+    graph += (f";[0:a]{pick_audio},{stereo}{quiet}[voice];anoisesrc=d=0.35:c=pink:r=48000:a=0.5,highpass=f=900,"
               f"afade=t=in:d=0.22,afade=t=out:st=0.22:d=0.13,{stereo}[whoosh]")
     sounds = "[voice][whoosh]"
     if punch is not None:
@@ -295,7 +348,9 @@ def render(video, start, end, ass_text, out, layout="blur", cam=(0, 0, .3, .3), 
         sounds += "[boom]"
     graph += (f";{sounds}amix=inputs={sounds.count('[')}:duration=first:normalize=0,"
               f"loudnorm=I=-14:TP=-1.5,aresample=48000[a]")
-    common = ["-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", Path(video).resolve(),
+    below = (["-stream_loop", -1, "-ss", f"{under[1]:.2f}", "-t", f"{end - start:.2f}", "-i",
+              Path(under[0]).resolve()] if under else [])
+    common = ["-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", Path(video).resolve(), *below,
               "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-c:a", "aac", "-b:a", "160k"]
     try:
         ff(*common, "-c:v", "h264_nvenc", "-preset", "p5", "-cq", 23, "-b:v", 0, out.name, cwd=out.parent)
@@ -327,8 +382,17 @@ def slim(info):
     return {k: v for k, v in info.items() if k not in ("heat", "comments")}
 
 
-def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="base.en", job=None, log=print,
-               lo=30, hi=45, from_s=0, to_s=None):
+def framing(layout, cam, ai):
+    """"auto" follows what the AI saw; without it the whole picture is kept."""
+    if layout != "auto":
+        return layout, cam
+    if ai.get("facecam"):
+        return "split", tuple(ai["facecam"])
+    return ("zoom" if ai.get("framing") == "zoom" else "blur"), cam
+
+
+def make_clips(src, n=20, layout="auto", cam=(0, 0, .3, .3), model="base.en", job=None, log=print,
+               lo=30, hi=45, from_s=0, to_s=None, gameplay=False):
     job = job or re.sub(r"\W+", "-", src)[-40:].strip("-")
     work = OUT / job
     work.mkdir(parents=True, exist_ok=True)
@@ -336,7 +400,7 @@ def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="base.en", jo
     video, info = fetch(src, work, log)
     log("Transcribing")
     pool = ThreadPoolExecutor(1)  # the picture check runs while the speech model works
-    moving = pool.submit(judge.motion, FF, video)
+    moving = pool.submit(judge.motion, FF, video, STOP)
     words = transcribe(video, work, model, log)
     pool.shutdown(wait=False)
     log("Finding the best moments")
@@ -369,6 +433,7 @@ def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="base.en", jo
                       or title_for(words, c["start"], c["end"]) or info["title"][:60])
         if not ai.get("title") and info["channel"] and info["channel"].lower() not in title.lower():
             title = f"{info['channel']}: {title}"
+        title = censor(title)
         tags = judge.hashtags(info, ai["hashtags"]) if ai.get("hashtags") else base_tags
         keep = tighten(words, loud, c["start"], c["end"])
         length = sum(y - x for x, y in keep)
@@ -378,10 +443,16 @@ def make_clips(src, n=20, layout="blur", cam=(0, 0, .3, .3), model="base.en", jo
         if info["channel"]:
             ass += event(0, length, "Credit", "from: " + clean(info["channel"]))
         name = f"clip{i:02d}_score{c['score']}.mp4"
-        render(video, c["start"], c["end"], ass, work / name, layout, cam,
-               punch=squeeze(c["peak"] - c["start"], keep), keep=keep)
+        shape, box = framing(layout, cam, ai)
+        under = None
+        if gameplay and gameplay_files():
+            loop = random.choice(gameplay_files())
+            under = (loop, random.uniform(0, max(0.0, duration(loop) - length - 1)))
+        render(video, c["start"], c["end"], ass, work / name, shape, box,
+               punch=squeeze(c["peak"] - c["start"], keep), keep=keep, under=under,
+               mute=[(w["s"], w["e"] + 0.05) for w in moved if SLURS.search(w["w"])])
         clips.append({"file": name, "title": judge.tagged_title(title, tags), "description": judge.description(title, ai.get("why"), info, tags),
-                      "why": ai.get("why", ""),
+                      "why": censor(ai.get("why", "")),
                       "score": c["score"], "parts": c["parts"],
                       "start": round(c["start"], 1), "seconds": round(c["end"] - c["start"], 1),
                       "cut": round(c["end"] - c["start"] - length, 1)})
@@ -475,7 +546,7 @@ def main():
     c = sub.add_parser("clips")
     c.add_argument("src")
     c.add_argument("-n", type=int, default=20)
-    c.add_argument("--layout", choices=["blur", "split"], default="blur")
+    c.add_argument("--layout", choices=["auto", "zoom", "blur", "split"], default="auto")
     c.add_argument("--cam", default="0,0,0.3,0.3", help="facecam box as fractions x,y,w,h (split layout)")
     c.add_argument("--model", default="base.en")
     c.add_argument("--job")

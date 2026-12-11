@@ -55,6 +55,8 @@ button:disabled{opacity:.45;cursor:default}
 .kinds label:has(input:checked){border-color:var(--yellow)}
 .kinds label:has(input:focus-visible){outline:3px solid var(--yellow)}
 #ranktitle{display:none}.maker:has(input[value=ranking]:checked) #ranktitle{display:block}
+.under{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:12px;font-size:14px}
+.under label{display:flex;align-items:center;gap:8px}.under input{width:auto}.under span{color:var(--mute);font-size:13px}
 .ranges{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px;font-size:13px;color:var(--mute)}
 details{margin-top:12px}summary{cursor:pointer;color:var(--mute)}
 details>div{display:grid;gap:10px;margin-top:10px}
@@ -117,31 +119,38 @@ def background(work, *args):
     with lock:
         if state["busy"]:
             return
+        clipper.STOP.clear()
         state.update(busy=True, log="Starting", started=time.time(), ranking=False, job="")
 
     def run():
         try:
             work(*args)
         except Exception as e:
-            traceback.print_exc()
-            state["log"] = f"That didn't work: {str(e)[:300]}"
+            if clipper.STOP.is_set():
+                state["log"] = "Stopped. Clips that were already finished are kept."
+            else:
+                traceback.print_exc()
+                state["log"] = f"That didn't work: {str(e)[:300]}"
         finally:
+            clipper.STOP.clear()
             state["busy"] = False
 
     threading.Thread(target=run, daemon=True).start()
 
 
 def log(message):
+    if clipper.STOP.is_set():
+        raise clipper.Stopped()
     state["log"] = message
 
 
-def make(url, n, layout, kind, title, lo=30, hi=45, from_s=0, to_s=None):
+def make(url, n, layout, kind, title, lo=30, hi=45, from_s=0, to_s=None, gameplay=False):
     ranking = state["ranking"] = kind == "ranking"
     name = state["job"] = time.strftime("job-%Y%m%d-%H%M%S")
     job = clipper.OUT / name
     try:
         clipper.make_clips(url, 5 if ranking else n, layout, job=name, log=log,
-                           lo=lo, hi=hi, from_s=from_s, to_s=to_s)
+                           lo=lo, hi=hi, from_s=from_s, to_s=to_s, gameplay=gameplay)
         if ranking:
             clips = upload.pending(job)[0]["clips"]
             rank(job, title, [(i, " ".join([w for w in c["title"].split() if w[0] != "#"][:3])) for i, c in enumerate(clips)])
@@ -149,12 +158,18 @@ def make(url, n, layout, kind, title, lo=30, hi=45, from_s=0, to_s=None):
             log("Your clips are ready.")
     finally:
         free_space(job)
+        if clipper.STOP.is_set() and not (job / "report.json").exists():
+            shutil.rmtree(job, ignore_errors=True)
+            state["job"] = ""
 
 
 def free_space(job):
     """The downloaded video is by far the biggest file and is not needed once clips exist."""
     for p in [*job.glob("source.*"), job / "audio.wav"]:
-        p.unlink(missing_ok=True)
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:  # still being read; it goes when you delete the job
+            pass
 
 
 def connect():
@@ -354,7 +369,7 @@ def progress():
         step, done = (0, 1) if state["busy"] else (4, 100)
     secs = int(time.time() - state["started"]) if state["started"] else 0
     return {"busy": state["busy"], "text": text, "step": step, "pct": int(done), "secs": secs,
-            "failed": text.startswith("That didn't work"),
+            "failed": text.startswith(("That didn't work", "Stopped")),
             "job": state["job"], "ready": ready(state["job"])}
 
 
@@ -373,8 +388,10 @@ const $=i=>document.getElementById(i);$('st').textContent=p.text;$('pct').textCo
 $('fill').style.width=p.pct+'%';$('clock').textContent=Math.floor(p.secs/60)+':'+String(p.secs%60).padStart(2,'0');
 document.querySelectorAll('.pills li').forEach((li,i)=>li.className=i<p.step?'done':i===p.step?'now':'')},1000)</script>""" if p["busy"] else ""
     numbers = f"<b id=pct>{p['pct']}%</b> <span id=clock>{p['secs'] // 60}:{p['secs'] % 60:02d}</span>" if p["busy"] else ""
+    stop = ("<form method=post action=/stop style='margin-top:10px'><button class=quiet>Stop</button></form>"
+            if p["busy"] else "")
     return f"""<div class='status {kind}' role=status><div class=line><span id=st>{esc(p['text'])}</span><span>{numbers}</span></div>
-{'' if p['failed'] else f"<div class=bar><div id=fill style='width:{p['pct']}%'></div></div><ol class=pills>{pills}</ol>"}</div>{poll}"""
+{'' if p['failed'] else f"<div class=bar><div id=fill style='width:{p['pct']}%'></div></div><ol class=pills>{pills}</ol>"}{stop}</div>{poll}"""
 
 
 def home(job=None):
@@ -403,8 +420,12 @@ def home(job=None):
 <div class=ranges><label>Shortest (sec)<input name=lo type=number value=30 min=10 max=170></label>
 <label>Longest (sec)<input name=hi type=number value=45 min=15 max=180></label>
 <label>Use video from<input name=from placeholder='0:00'></label><label>to<input name=to placeholder='end'></label></div>
+<div class=under><label><input type=checkbox name=gameplay value=1 {'' if clipper.gameplay_files() else 'disabled'}> Gameplay underneath</label>
+<button class=quiet formaction=/gameplay formnovalidate>Open gameplay folder</button>
+<span>{f'{len(clipper.gameplay_files())} video(s) ready' if clipper.gameplay_files() else 'Put a gameplay video you recorded in the folder, then refresh'}</span></div>
 <details><summary>Options</summary><div><label>How many clips<input name=n type=number value=10 min=1 max=40></label>
-<label>Layout<select name=layout><option value=blur>Blurred background</option>
+<label>Layout<select name=layout><option value=auto>Automatic (recommended)</option>
+<option value=zoom>Zoomed in</option><option value=blur>Whole picture, blurred background</option>
 <option value=split>Facecam on top (camera in top-left corner)</option></select></label></div></details></form></section>
 {status_bar()}
 <div id=results>{results(job) if job else "<p class=note style='text-align:center;margin-top:40px'>Your clips will show up here.</p>"}</div>
@@ -474,12 +495,19 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.redirect(f"/job/{quote(job.name)}")
             if clip["file"] not in done:
                 background(send, job, clip, get("when") == "now")
+        elif self.path == "/stop":
+            if state["busy"]:
+                clipper.STOP.set()
+                state["log"] = "Stopping"
+        elif self.path == "/gameplay":
+            clipper.GAMEPLAY.mkdir(exist_ok=True)
+            os.startfile(clipper.GAMEPLAY)
         elif self.path == "/make" and get("url"):
             n = max(1, min(40, int(get("n", "10") or 10)))
             lo = max(10, min(170, int(get("lo") or 30)))
             hi = max(lo + 5, min(180, int(get("hi") or 45)))
-            background(make, get("url"), n, get("layout", "blur"), get("kind"), get("title") or "Funniest Moments",
-                       lo, hi, seconds(get("from")), seconds(get("to")) or None)
+            background(make, get("url"), n, get("layout", "auto"), get("kind"), get("title") or "Funniest Moments",
+                       lo, hi, seconds(get("from")), seconds(get("to")) or None, bool(get("gameplay")))
         elif self.path == "/secret":
             try:
                 data = json.loads(get("json"))
