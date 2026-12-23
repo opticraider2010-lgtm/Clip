@@ -1,0 +1,8 @@
+local DPAL,dnow={},nil for _,n in {"dHead","dLid","dBody","dWingL","dWingR"} do for _,x in F[n]:GetChildren() do if x:IsA("BasePart") then DPAL[#DPAL+1]={x,x.Color} end end end
+local function dpaint(id,main,belly,horn,neon) if dnow==id then return end dnow=id for _,q in DPAL do local c=q[2] local x=q[1] if c==C3(150,152,160) then x.Color=main x.Material=neon and Enum.Material.Neon or Enum.Material.SmoothPlastic elseif c==C3(196,196,204) then x.Color=belly x.Material=neon and Enum.Material.Neon or Enum.Material.SmoothPlastic elseif c==C3(222,216,204) then x.Color=horn end end for i=1,6 do F["dn"..i].Color=main F["dn"..i].Material=neon and Enum.Material.Neon or Enum.Material.SmoothPlastic end end
+-- o: s size, flap amount, head {x,y,z} offset, hp/hy head pitch/yaw, lid (0..1), tear, fold wings
+local function dragon(p,yaw,t,o) o=o or {} local s=o.s or 1 local B=CF(p)*A(0,rad(yaw),0) local br=.12*sin(t*2) local h=o.head or V() local hp=V(0,8.2+br*2+h.Y,-5.2+h.Z)+V(h.X,0,0)
+ for _,n in {"dHead","dBody","dWingL","dWingR","dLid","dTear"} do F[n]:ScaleTo(s) end put("dBody",B*CF(0,(3.6+br)*s,0)*A(rad(o.bp or 0),0,0)) local H=B*CF(hp*s)*A(rad(o.hp or 0),rad(o.hy or 0),rad(o.ht or 0)) put("dHead",H)
+ local b=V(0,5.2+br,-2.6) for i=1,6 do local u=(i-.5)/6 local q=b:Lerp(hp+V(0,-.4,1.2),u)+V(0,.7*sin(u*pi),-.5*sin(u*pi)) local d=(3.4-1.3*u)*s F["dn"..i].Size=V(d,d,d) put("dn"..i,B*CF(q*s)) end
+ local f=o.fold and 0 or (o.flap or .3)*sin(t*(o.rate or 5)) for _,k in {-1,1} do put(k==-1 and "dWingL" or "dWingR",B*CF(k*2.1*s,5.6*s,.6*s)*A(0,k*(o.fold and 1.15 or .25),k*(f+(o.fold and -.35 or .1)))) end
+ if o.lid then put("dLid",H*CF(0,-(o.lid)*.55*s,-.06*s)) end if o.tear then put("dTear",H*CF(0,-((t*1.3)%1)*1.6*s,-.1*s)) end return H end
