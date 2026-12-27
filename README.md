@@ -136,3 +136,7 @@ The usual result for a new clip channel is $0.
 > Hey! I make short vertical clips with captions. Can I clip your streams and post them on my
 > YouTube channel, crediting you? If the channel ever earns money, are you OK with that, and do you
 > want a share? A simple "yes" in reply is enough. I'll take down anything you ask me to.
+
+## The 30-day war series
+
+Scripts, scene code, props and results for the three-channel Roblox war story are in [war-series](war-series/README.md).
