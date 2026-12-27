@@ -1,0 +1,406 @@
+{
+"mood": "march",
+"hot": [
+"nuke!",
+"nuke",
+"nuke.",
+"first.",
+"billion",
+"thousand",
+"hundred",
+"seventyfour",
+"ninety",
+"top",
+"comment",
+"biggest",
+"hole",
+"steel",
+"giant",
+"silo.",
+"silo",
+"button!",
+"here!",
+"work.",
+"trash",
+"can?",
+"arrest",
+"arrested!",
+"bob",
+"gray",
+"coat.",
+"raccoon",
+"next?",
+"built.",
+"job",
+"really",
+"for?",
+"home."
+],
+"hud": [
+[
+"you told us",
+" "
+],
+[
+"yesterday we had",
+"DAY 1 START\\N{\\c&H70F080&}{\\fs66}$100,000   50 SOLDIERS"
+],
+[
+"today we have",
+"532 VIEWS\\N{\\c&H70F080&}{\\fs66}+$5,320",
+-0.05
+],
+[
+"today we have",
+"26 LIKES\\N{\\c&H70F080&}{\\fs66}+$13,000",
+0.55
+],
+[
+"today we have",
+"8 COMMENTS\\N{\\c&H70F080&}{\\fs66}+$8,000",
+1.1
+],
+[
+"today we have",
+"2 SHARES\\N{\\c&H70F080&}{\\fs66}+$8,000",
+1.65
+],
+[
+"today we have",
+"14 NEW SUBS\\N{\\c&H70F080&}{\\fs66}+$140,000",
+2.2
+],
+[
+"and a hundred ninety",
+"$274,320\\N{\\c&H70F080&}{\\fs66}190 SOLDIERS"
+],
+[
+"and the top",
+" "
+],
+[
+"and first it",
+"PIECE #1\\N{\\c&H70F080&}{\\fs66}THE SILO"
+],
+[
+"we dug the",
+" "
+],
+[
+"one quarter of",
+"NUCLEAR SILO\\N{\\c&H5A5AFF&}{\\fs66}-$250,000"
+],
+[
+"finally my button",
+" "
+],
+[
+"every soldier chips",
+"$100 EACH\\N{\\c&H70F080&}{\\fs66}+$19,000"
+],
+[
+"so we have",
+"MONEY LEFT\\N{\\c&H70F080&}{\\fs66}$43,320"
+],
+[
+"that night our",
+" "
+],
+[
+"so what do",
+"DAY 3?"
+],
+[
+"the top comment gets",
+" "
+],
+[
+"and comment your",
+"DAY 2 OF 30"
+],
+[
+"sir what is",
+" "
+]
+],
+"music": [
+[
+"you told us",
+-0.1,
+1,
+0.05
+],
+[
+"so watch this>",
+-0.25,
+0,
+0.08
+],
+[
+"yesterday we had",
+-0.1,
+1,
+0.15
+],
+[
+"finally my button>",
+0.3,
+0,
+0.05
+],
+[
+"the button still",
+-0.05,
+1,
+0.2
+],
+[
+"and then somebody",
+0,
+0.6,
+0.4
+],
+[
+"every soldier chips",
+-0.15,
+1,
+0.2
+],
+[
+"that night our",
+-0.15,
+0,
+0.15
+],
+[
+"so what do",
+-0.1,
+1,
+0.15
+],
+[
+"sir what is",
+-0.35,
+0,
+0.3
+]
+],
+"fx": [
+[
+"so watch this>",
+"click",
+-0.2,
+1.3
+],
+[
+"so watch this>",
+"crickets",
+0.15
+],
+[
+"um sir",
+"pop",
+-0.05
+],
+[
+"yesterday we had",
+"whoosh",
+-0.1
+],
+[
+"today we have",
+"tick",
+0
+],
+[
+"today we have",
+"tick",
+0.55
+],
+[
+"today we have",
+"tick",
+1.1
+],
+[
+"today we have",
+"tick",
+1.65
+],
+[
+"today we have",
+"tick",
+2.2
+],
+[
+"and a hundred ninety",
+"reg",
+0,
+1.1
+],
+[
+"and the top",
+"whoosh",
+0
+],
+[
+"and the top",
+"slam",
+0.4
+],
+[
+"the nuke costs",
+"sting",
+0.75,
+0.8
+],
+[
+"and first it",
+"dig",
+0
+],
+[
+"we dug the",
+"dig",
+0
+],
+[
+"we dug the",
+"dig",
+1.1
+],
+[
+"we dug the",
+"clang",
+1.6,
+0.7
+],
+[
+"steel walls",
+"clang",
+0.1
+],
+[
+"steel walls",
+"clang",
+0.45
+],
+[
+"giant doors",
+"doors",
+-0.25
+],
+[
+"one quarter of",
+"reg",
+0.1
+],
+[
+"we have a",
+"coins",
+0
+],
+[
+"finally my button>",
+"click",
+0.33,
+1.4
+],
+[
+"i'm in here>",
+"flush",
+0.08
+],
+[
+"and then somebody",
+"boing",
+0.7
+],
+[
+"and then somebody",
+"squeak",
+1.5
+],
+[
+"who keeps letting",
+"slam",
+0,
+0.6
+],
+[
+"this is bob",
+"roll",
+0.3
+],
+[
+"every soldier chips",
+"coins",
+0
+],
+[
+"every soldier chips",
+"coins",
+1.2
+],
+[
+"so we have",
+"reg",
+0
+],
+[
+"that night our",
+"creepy",
+0
+],
+[
+"go to their",
+"slam",
+-0.1,
+0.4
+],
+[
+"so what do",
+"pop",
+0
+],
+[
+"the top comment gets",
+"slam",
+0.45
+],
+[
+"and comment your",
+"pop",
+0.12
+],
+[
+"and comment your",
+"pop",
+0.4
+],
+[
+"and comment your",
+"pop",
+0.68
+],
+[
+"nuke really for>",
+"crack",
+0.75,
+1.5
+],
+[
+"nuke really for>",
+"shake",
+2.4,
+0.8
+],
+[
+"nuke really for>",
+"hum",
+2.0,
+1.1
+]
+],
+"black": 0.75
+}
