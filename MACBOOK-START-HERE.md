@@ -1,7 +1,7 @@
 # Start here (MacBook handoff)
 
 This is everything the next computer, and the next Claude, needs to keep making our videos. Written Dec 27, 2026.
-Logins, voice samples, finished videos and future plot twists are **not** in this public repo. They are in the private folder that gets copied over by hand.
+Logins, voice samples and finished videos are **not** in this public repo. They are in the private folder that gets copied over by hand.
 
 ## 1. Set up the Mac
 1. Install Blender 5.3, Python 3.11 or newer, Google Chrome, Claude and Git.
@@ -24,16 +24,8 @@ Logins, voice samples, finished videos and future plot twists are **not** in thi
 | Vyrex's Story | [@ClipVyrex](https://www.youtube.com/@ClipVyrex) | the attack series |
 | Breaking Bob | [@BobRBWorld](https://www.youtube.com/@BobRBWorld) | war news and every "In This World" story |
 
-### Numbers, Dec 27, 2026, about 4:30 PM Pacific
-| Video | Optic | Vyrex | Bob |
-|---|---|---|---|
-| Subscribers | 637 | 72 | 8 |
-| Day 1 | 8,316 views, 517 likes | 795 views, 42 likes | 1,408 views, 14 likes |
-| Day 2 | 2,956 views, 113 likes | 839 views, 17 likes | none |
-| Day 3 | 3,141 views, 115 likes | 865 views, 28 likes | 267 views, 3 likes |
-| Day 4 | 2,245 views, 74 likes | 950 views, 10 likes | 667 views, 7 likes |
-
-Bob's stories: Crying Shadow 1,278, Wrong Dad 1,207, Seven Words 10, Never Answer 8, CAKE 7, Whole Town Forgets 2.
+### Numbers
+Subs, views, watch time and where people leave are in [war-series/CHANNEL-STATS.md](war-series/CHANNEL-STATS.md).
 
 **What it means:** Day 1 did best, and fewer people stayed to watch each day after it. On Dec 25, Bob's first two stories passed 1,200 views each and the two posted later that day got about 10. That suggests extra videos on the same day do badly, but it is a small sample.
 
@@ -46,6 +38,8 @@ Rules, money and the story so far are in [war-series/README.md](war-series/READM
 - Every episode says what a subscriber is worth: out loud, on screen, in the owner comment and at the top of the description.
 - The mayor is picked on Day 15. The real numbers decide who wins on Day 30.
 - Order: hook, earnings and totals, winning comment, build it, funny parts, money left, story, question, cliffhanger.
+
+The full plan for Day 5 to 30, with spoilers, is in [war-series/DAY-PLANS.md](war-series/DAY-PLANS.md). Other story scripts are in [STORY-SCRIPTS.md](STORY-SCRIPTS.md).
 
 **Day 5 is not started. Do not start it until the owner says so.** Then recheck the top comments and ask which narrator voice to use.
 
@@ -73,7 +67,7 @@ Pip and Victor are from "The Biggest Shadow", our new Blender story. Yellow mean
 - **Nothing overlaps:** run the overlap test on every scene.
 - **Finish:** soft glow, light vignette, a touch of grain, 1 to 2 word captions with colored key words.
 
-More detail: [FINAL-PLAN.md](FINAL-PLAN.md), [VIRAL-DEEP-STUDY.md](VIRAL-DEEP-STUDY.md), [SHORTS-FRAME-BY-FRAME.md](SHORTS-FRAME-BY-FRAME.md), and [viral-keywords.md](viral-keywords.md).
+More detail: [FINAL-PLAN.md](FINAL-PLAN.md), [VIRAL-DEEP-STUDY.md](VIRAL-DEEP-STUDY.md), [SHORTS-FRAME-BY-FRAME.md](SHORTS-FRAME-BY-FRAME.md), and [viral-keywords.md](viral-keywords.md). Every reference video is in [VIDEO-LINKS.md](VIDEO-LINKS.md).
 
 ## 6. Story and pacing
 - First line: the weird rule. Second line: why it is a problem for the narrator.
@@ -119,7 +113,7 @@ Commands the owner uses in chat: "youtube upload" = the top 5 clips, "upload all
 ## 10. Where things stand
 | Work | Status |
 |---|---|
-| "The Biggest Shadow" opening, 13 seconds | overlap test clean (44 of 44), rendering on the PC. The owner has not seen it yet |
-| Its full version, about 100 seconds | written. Build it only after the owner says yes to the opening |
+| "The Biggest Shadow" opening, 13 seconds | finished and sent to the owner. Overlap test clean (44 of 44) |
+| Its full version, about 100 seconds | written, not built. The owner said "not yet". About 2 hours 40 minutes to render on the PC |
 | Giant 10 second test, rope 10 second test | finished, waiting for the owner's pick |
-| Day 5 | not started, on purpose |
+| Day 5 | planned, not started, on purpose |
