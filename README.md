@@ -3,6 +3,10 @@
 Paste a YouTube link, get vertical clips with captions and a rating, then upload them on a schedule.
 Only post footage you made or have permission to use.
 
+## Making the videos (new computer or new Claude: start here)
+
+Everything needed to keep making the videos is in [MACBOOK-START-HERE.md](MACBOOK-START-HERE.md): channels, rules, characters, style, voices, posting and status. The Blender project is in [blender-studio](blender-studio/README.md).
+
 ## Easiest way (Windows)
 
 1. [Download the app](https://github.com/opticraider2010-lgtm/Clip/archive/refs/heads/main.zip) and unzip it.
