@@ -32,8 +32,8 @@ The owner asked for every detail here, spoilers included.
 | People | 4,940 | 590 soldiers |
 | Fully equipped | 371 | |
 | Subs already counted | 489 | 54 |
-| Subs on Dec 27, 9 PM | 698 | 73 |
-| People if Day 5 used those subs | 7,030 | 780 |
+| Subs on Dec 27, 9:52 PM | 708 | 75 |
+| People if Day 5 used those subs | 7,130 | 800 |
 
 **How to work it out (decided, all pretend money):**
 - People = 50 + total subs x 10.
@@ -74,6 +74,35 @@ The owner asked for every detail here, spoilers included.
 | 20 to 40 s | It goes wrong in a funny way |
 | 40 to 50 s | Money and people as quick text while the story moves. One line asking for subs |
 | Last 5 s | Cliffhanger, tiny clue, "what do we build next?" |
+
+## Day 5 money and winners (Dec 27, 2026, about 9:52 PM, not locked)
+
+**Winning comments:** Optic "Get a bunker and add everything you need and have a garden" (13 likes). Vyrex "Dino tAnk" (2 likes). Bob: "Bob" goes in the tunnel first (1 vote).
+
+| | Optic: new | Optic: money | Vyrex: new | Vyrex: money |
+|---|---|---|---|---|
+| Left over | | $470,470 | | $50,340 |
+| Subs | 219 | $2,190,000 | 21 | $210,000 |
+| Chip in $100 | 7,130 people | $713,000 | 800 soldiers | $80,000 |
+| Likes | 229 | $114,500 | 28 | $14,000 |
+| Comments | about 104 | $104,000 | about 8 | $8,000 |
+| Views | 5,775 | $57,750 | 1,324 | $13,240 |
+| Shares | 5 | $20,000 | 0 found | $0 |
+| **Total** | | **about $3,669,720** | | **about $375,580** |
+
+**Starting counts from the Day 4 lock** (subtract these): Optic 489 subs, 12,647 views, 656 likes, 50 shares. Vyrex 54 subs, 2,134 views, 72 likes, 3 shares.
+
+**Known mistake:** the comment counter stops at 60 per video, so about 90 comments on Optic's Day 1 may never have been paid (around $90,000). The owner has not decided whether to add it.
+
+**Spending idea, not decided:** Optic $2,500,000 on the bunker and garden and $1,000,000 to equip 100 more people, for 471 ready. Vyrex $325,000 on the dino tank.
+
+## Day 5 titles and first lines (draft)
+
+- **Optic:** "Day 5: We Found Something Under The Town 😨 @ClipVyrex". First line: "The raccoon fell in the hole! And something down there is humming."
+- **Vyrex:** "Day 5: I Built A Dino Tank 🦖 @OpticsStory". First line: "I built a dino tank! And it hates me."
+- **Bob:** he hears the hum and says it is a giant fridge.
+- About 50 seconds each. Optic and Vyrex together at 8:15 AM, Bob later that day.
+- Optic's narrator is not picked yet. ElevenLabs has about 2 credits left, so use a free voice.
 
 ## Day 5 in detail
 
