@@ -11,7 +11,7 @@ The owner asked for every detail here, spoilers included.
 
 **Decided:** the dictator wants what is under Optic's town. Viewers get one tiny clue at the end of each Optic episode. Never explain it early.
 
-**Idea, not confirmed by the owner:** under the town is a machine that builds whatever people ask for. That is why the top comment always gets built. The dictator used to be the town's mayor. He lost the machine when he was thrown out, and he wants the nuke to blow open its vault.
+**Decided (Dec 27, 2026):** under the town is a machine that builds whatever people ask for. That is why the top comment always gets built. The dictator used to be the town's mayor. He lost the machine when he was thrown out, and he wants the nuke to blow open its vault.
 
 **Why it works:** the viewers' comments have been running the machine the whole time.
 
